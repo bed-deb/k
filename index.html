@@ -85,7 +85,8 @@ h2 {
 }
 .service span {flex:1}
 .service small {color:var(--muted);font-size:12px}
-input[type=checkbox] {
+input[type=checkbox],
+input[type=radio] {
   accent-color:var(--green);
   width:17px;
   height:17px;
@@ -96,7 +97,7 @@ input[type=checkbox] {
   font-weight:700;
   margin:14px 0 6px;
 }
-input:not([type=checkbox]),select {
+input:not([type=checkbox]):not([type=radio]),select {
   width:100%;
   background:#0b0e0b;
   color:white;
@@ -256,27 +257,27 @@ footer {text-align:center;color:#778174;font-size:12px;margin-top:24px}
 
 <div class="service-list" id="services">
 <label class="service">
-<input type="checkbox" value="Wymiana kół">
+<input type="radio" name="service" value="Wymiana kół">
 <span>Wymiana kół</span><small>15 min / koło</small>
 </label>
 
 <label class="service">
-<input type="checkbox" value="Montaż opon">
+<input type="radio" name="service" value="Montaż opon">
 <span>Montaż opon</span><small>15 min / koło</small>
 </label>
 
 <label class="service">
-<input type="checkbox" value="Wyważanie kół">
+<input type="radio" name="service" value="Wyważanie kół">
 <span>Wyważanie kół</span><small>15 min / koło</small>
 </label>
 
 <label class="service">
-<input type="checkbox" value="Naprawa opony">
+<input type="radio" name="service" value="Naprawa opony">
 <span>Naprawa opony</span><small>20 min</small>
 </label>
 
 <label class="service">
-<input type="checkbox" value="Wymiana wentylka">
+<input type="radio" name="service" value="Wymiana wentylka">
 <span>Wymiana wentylka</span><small>20 min</small>
 </label>
 </div>
@@ -376,7 +377,6 @@ i zapisana w systemie. Potwierdzenie otrzymasz na podany kontakt.
 (() => {
 "use strict";
 
-/* ADRES TWOJEGO WORKERA */
 const API_BASE =
 "https://mpolak-booking-api.wulkanizacjapolak.workers.dev";
 
@@ -389,23 +389,31 @@ const availabilityStatus = $("availabilityStatus");
 const bookingStatus = $("bookingStatus");
 const submitBtn = $("submitBtn");
 
-const todayKey = new Intl.DateTimeFormat("en-CA", {
-  timeZone:TZ,
-  year:"numeric",
-  month:"2-digit",
-  day:"2-digit"
-}).format(new Date());
+function getWarsawDateKey(date=new Date()) {
+  const parts=new Intl.DateTimeFormat("en-CA",{
+    timeZone:TZ,
+    year:"numeric",
+    month:"2-digit",
+    day:"2-digit"
+  }).formatToParts(date);
 
-let viewYear = Number(todayKey.slice(0,4));
-let viewMonth = Number(todayKey.slice(5,7))-1;
-let selectedDate = "";
-let selectedTime = "";
-let availableSlots = [];
-let requestVersion = 0;
+  const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
 
-const selectedServices = () =>
-  [...document.querySelectorAll("#services input:checked")]
-  .map(x => x.value);
+const todayKey=getWarsawDateKey();
+
+let viewYear=Number(todayKey.slice(0,4));
+let viewMonth=Number(todayKey.slice(5,7))-1;
+let selectedDate="";
+let selectedTime="";
+let availableSlots=[];
+let requestVersion=0;
+
+const selectedServices=()=>{
+  const selected=document.querySelector('#services input:checked');
+  return selected?[selected.value]:[];
+};
 
 function setStatus(el,msg,type="") {
   el.textContent=msg;
@@ -442,12 +450,12 @@ function updateSummary() {
   const services=selectedServices();
 
   $("summaryService").textContent=services.length
-    ? services.join(", ")+" · "+$("wheelCount").value+" koła"
-    : "Nie wybrano usługi";
+    ?services.join(", ")+" · "+$("wheelCount").value+" koła"
+    :"Nie wybrano usługi";
 
   $("summaryDate").textContent=selectedDate
-    ? dateLabel(selectedDate)+(selectedTime?" · "+selectedTime:" · wybierz godzinę")
-    : "Nie wybrano terminu";
+    ?dateLabel(selectedDate)+(selectedTime?" · "+selectedTime:" · wybierz godzinę")
+    :"Nie wybrano terminu";
 }
 
 function renderCalendar() {
@@ -501,7 +509,6 @@ function renderCalendar() {
     viewMonth===Number(todayKey.slice(5,7))-1;
 }
 
-/* Obsługa kilku popularnych formatów odpowiedzi API */
 function extractTimes(data) {
   let raw=data;
 
@@ -516,21 +523,32 @@ function extractTimes(data) {
 
   if(!Array.isArray(raw))return [];
 
+  const formatter=new Intl.DateTimeFormat("pl-PL",{
+    timeZone:TZ,
+    hour:"2-digit",
+    minute:"2-digit",
+    hourCycle:"h23"
+  });
+
   return [...new Set(raw.map(item=>{
+    let value="";
+
     if(typeof item==="string") {
-      return item.includes("T")?item.slice(11,16):item.slice(0,5);
+      value=item;
+    } else if(item&&typeof item==="object") {
+      value=item.start_at??item.start??item.time??
+            item.datetime??item.value??item.slot??"";
     }
 
-    if(item&&typeof item==="object") {
-      const v=item.start_at??item.start??item.time??
-              item.datetime??item.value??item.slot;
+    if(typeof value!=="string")return "";
 
-      if(typeof v==="string") {
-        return v.includes("T")?v.slice(11,16):v.slice(0,5);
-      }
+    if(value.includes("T")) {
+      const date=new Date(value);
+      if(Number.isNaN(date.getTime()))return "";
+      return formatter.format(date);
     }
 
-    return "";
+    return value.slice(0,5);
   }).filter(t=>/^\d{2}:\d{2}$/.test(t)))].sort();
 }
 
@@ -556,7 +574,7 @@ async function fetchAvailability() {
 
   const params=new URLSearchParams({
     date:selectedDate,
-    services:JSON.stringify(services),
+    services:services[0],
     wheel_count:$("wheelCount").value
   });
 
@@ -633,7 +651,6 @@ function selectDate(key) {
   fetchAvailability();
 }
 
-/* Prawidłowy offset czasu Europe/Warsaw */
 function toWarsawIso(date,time) {
   const [y,m,d]=date.split("-").map(Number);
   const [hh,mm]=time.split(":").map(Number);
